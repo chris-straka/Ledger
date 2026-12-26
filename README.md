@@ -21,7 +21,7 @@ flowchart LR
 
 ```sh
 make test                  # 23 unit/domain tests, no database
-make integration-test      # 75 Postgres tests (Testcontainers, needs Docker)
+make integration-test      # 77 Postgres tests (Testcontainers, needs Docker)
 ```
 
 No Docker? Point both the tests and a local server at any Postgres 18 you
@@ -36,6 +36,10 @@ LEDGER_PG_ADMIN_URL=postgres://postgres@localhost:5432/postgres ./scripts/run-lo
 ```
 
 ## Results
+
+The current test suite passed on 2026-12-25 with JDK 25 and a disposable
+Homebrew Postgres 18.7 cluster (23 unit tests and 77 integration tests).
+The measurements below are the original baseline.
 
 Measured 2026-10-05 on an Apple M4 Mac mini (10 cores, 16 GB), JDK 25,
 Homebrew Postgres 18.6 on loopback, the API from `scripts/run-local.sh`,
@@ -65,14 +69,18 @@ raises its balance.
 
 Money moves only in postings: matching debit and credit entries written in one
 tx. Paying $500 rent writes a $500 debit to Rent Expense and a $500
-credit to Cash. Amounts are integer minor units.
+credit to Cash. Each entry uses a positive 64-bit integer in minor units.
+Posting totals and derived balances can exceed that range. Java uses
+`BigInteger` for these sums and Postgres returns `numeric`.
 
 Rows are never updated or deleted; mistakes are reversed with a reversal posting.
 
 Rules are in [AGENTS.md](AGENTS.md), trade-offs in [docs/DESIGN.md](docs/DESIGN.md), a guided
 tour with exercises in [docs/LEARN.md](docs/LEARN.md).
 
-The schema is [`V1__journal_schema.sql`](src/main/resources/db/migration/V1__journal_schema.sql): three tables accounts, postings, entries.
+The [initial migration](src/main/resources/db/migration/V1__journal_schema.sql)
+defines the journal. The [second migration](src/main/resources/db/migration/V2__preserve_full_balance.sql)
+keeps the full precision of the balance view. Run both through Flyway before starting the API.
 
 ## Guarantees and their proof
 

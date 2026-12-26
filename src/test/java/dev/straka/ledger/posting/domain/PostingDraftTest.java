@@ -54,8 +54,7 @@ class PostingDraftTest {
 
   @Test
   void totalsBeyondLongRangeStillJudgeExactly() {
-    // Each leg fits in a long, but the totals overflow long addition: 60 entries of
-    // Long.MAX/20 per side. BigInteger sees equality; wrapping long math would not.
+    // Each leg fits in a long, but the total of 30 entries per side exceeds Long.MAX_VALUE.
     long leg = Long.MAX_VALUE / 20;
     List<PostingEntry> entries = new ArrayList<>();
     for (int i = 0; i < 30; i++) {
@@ -70,6 +69,15 @@ class PostingDraftTest {
     List<PostingEntry> tampered = new ArrayList<>(entries);
     tampered.set(0, entry("cash-0", EntrySide.DEBIT, leg + 1));
     assertThrows(InvalidPostingException.class, () -> new PostingDraft(CAD, tampered));
+
+    // The debits total 2^64 + 1, the credits only 1. Wrapping long sums would compare equal.
+    List<PostingEntry> wrapsToBalance =
+        List.of(
+            entry("cash", EntrySide.DEBIT, Long.MAX_VALUE),
+            entry("cash", EntrySide.DEBIT, Long.MAX_VALUE),
+            entry("cash", EntrySide.DEBIT, 3),
+            entry("capital", EntrySide.CREDIT, 1));
+    assertThrows(InvalidPostingException.class, () -> new PostingDraft(CAD, wrapsToBalance));
   }
 
   @Test

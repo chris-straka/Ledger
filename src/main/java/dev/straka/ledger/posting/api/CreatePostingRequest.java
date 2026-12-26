@@ -15,7 +15,7 @@ import java.util.UUID;
 public record CreatePostingRequest(
     @NotBlank @Size(max = 500) String description,
     @NotNull Instant effectiveAt,
-    @NotNull @Size(min = 2, max = 100) @Valid List<Entry> entries) {
+    @NotNull @Size(min = 2, max = 100) List<@NotNull @Valid Entry> entries) {
   /** One requested entry: raw account ID, side, and base-10 amount, validated on the way in. */
   public record Entry(
       @NotNull UUID accountId, @NotBlank String side, @NotBlank String amountMinorUnits) {}

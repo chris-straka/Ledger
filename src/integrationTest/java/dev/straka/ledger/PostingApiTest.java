@@ -141,6 +141,36 @@ class PostingApiTest extends LedgerIntegrationTest {
   }
 
   @Test
+  void balancesBeyondLongRangeRemainExactOnReplay() {
+    Accounts accounts = createAccounts();
+    String key = newKey();
+    String amount = Long.toString(Long.MAX_VALUE);
+    var body =
+        postingBody(
+            "large opening balance",
+            List.of(
+                entry(accounts.cash(), "DEBIT", amount),
+                entry(accounts.capital(), "CREDIT", amount),
+                entry(accounts.cash(), "DEBIT", amount),
+                entry(accounts.capital(), "CREDIT", amount)));
+
+    assertEquals(201, postPosting(key, body).getStatusCode().value());
+    assertEquals(200, postPosting(key, body).getStatusCode().value());
+    assertEquals("18446744073709551614", balanceOf(accounts.cash()));
+    assertEquals("18446744073709551614", balanceOf(accounts.capital()));
+
+    // DENY checks read the same wide balance before approving the next withdrawal.
+    var withdrawal =
+        postingBody(
+            "withdrawal",
+            List.of(
+                entry(accounts.capital(), "DEBIT", amount),
+                entry(accounts.cash(), "CREDIT", amount)));
+    assertEquals(201, postPosting(newKey(), withdrawal).getStatusCode().value());
+    assertEquals(amount, balanceOf(accounts.cash()));
+  }
+
+  @Test
   void replayReturnsOriginalWithFlag() throws Exception {
     Accounts accounts = createAccounts();
     String key = newKey();
@@ -164,26 +194,52 @@ class PostingApiTest extends LedgerIntegrationTest {
   }
 
   @Test
-  void differentBodyUnderSameKeyConflicts() {
+  void nullEntryFailsValidationWithoutConsumingTheKey() throws Exception {
     Accounts accounts = createAccounts();
     String key = newKey();
-    postPosting(
-        key,
+    var entries = new ArrayList<Map<String, Object>>();
+    entries.add(entry(accounts.cash(), "DEBIT", "10000"));
+    entries.add(null);
+    var body = postingBody("opening capital", entries);
+
+    var invalid = postPosting(key, body);
+    assertEquals(400, invalid.getStatusCode().value());
+    assertEquals("VALIDATION_FAILED", invalid.getBody().get("code"));
+    try (Connection conn = LedgerDB.appConnection()) {
+      assertEquals(0, tableCount(conn, "ledger_posting"));
+      assertEquals(0, tableCount(conn, "ledger_entry"));
+    }
+
+    entries.set(1, entry(accounts.capital(), "CREDIT", "10000"));
+    var created = postPosting(key, body);
+    assertEquals(201, created.getStatusCode().value());
+    var replay = postPosting(key, body);
+    assertEquals(200, replay.getStatusCode().value());
+    assertEquals(created.getBody().get("postingId"), replay.getBody().get("postingId"));
+    assertEquals("10000", balanceOf(accounts.cash()));
+  }
+
+  @Test
+  void differentAmountUnderSameKeyConflicts() {
+    Accounts accounts = createAccounts();
+    String key = newKey();
+    var body =
         postingBody(
             "opening capital",
             List.of(
                 entry(accounts.cash(), "DEBIT", "10000"),
-                entry(accounts.capital(), "CREDIT", "10000"))));
-    ResponseEntity<Map> conflict =
-        postPosting(
-            key,
-            postingBody(
-                "opening capital",
-                List.of(
-                    entry(accounts.cash(), "DEBIT", "9000"),
-                    entry(accounts.capital(), "CREDIT", "9000"))));
+                entry(accounts.capital(), "CREDIT", "10000")));
+    assertEquals(201, postPosting(key, body).getStatusCode().value());
+
+    // Keep effectiveAt identical so a timestamp mismatch cannot mask a missing amount check.
+    body.put(
+        "entries",
+        List.of(
+            entry(accounts.cash(), "DEBIT", "9000"), entry(accounts.capital(), "CREDIT", "9000")));
+    var conflict = postPosting(key, body);
     assertEquals(409, conflict.getStatusCode().value());
     assertEquals("IDEMPOTENCY_CONFLICT", conflict.getBody().get("code"));
+    assertEquals("10000", balanceOf(accounts.cash()));
   }
 
   @Test

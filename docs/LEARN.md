@@ -40,9 +40,15 @@ rows. Checked row by row, the first entry is always unbalanced. Marking the
 trigger `DEFERRABLE INITIALLY DEFERRED` moves the check to `COMMIT`, when the
 whole set is visible.
 
-**Derived balances.** There is no balance column. `v_account_balance`
-([V1:78](../src/main/resources/db/migration/V1__journal_schema.sql)) sums
-entries; `v_conservation` (line 94) proves every currency sums to zero.
+**Derived balances.** Each entry fits in a Java `long` and a Postgres `bigint`.
+Two credits at the maximum value can produce a balance of 18,446,744,073,709,551,614
+on a credit-normal account. Postgres sums these entries as `numeric`.
+[V2](../src/main/resources/db/migration/V2__preserve_full_balance.sql) keeps that
+precision in `v_account_balance` so Java can read it as a `BigInteger`.
+The same view feeds balance requests and overdraft decisions. See
+`PostingApiTest.balancesBeyondLongRangeRemainExactOnReplay` for both paths.
+The separate `v_conservation` view sums signed entries by currency. Each sum
+must be zero even when individual account balances grow.
 
 **Immutability by privilege, then by trigger.** The app connects as
 `ledger_app`, which has `SELECT` and column-limited `INSERT` only (grants at
@@ -54,7 +60,7 @@ balance and each insert disjoint rows both commit under REPEATABLE READ and
 leave the account at -6,000. SERIALIZABLE makes Postgres abort one with
 SQLSTATE 40001; `runSerializable`
 ([PostingService.java:203](../src/main/java/dev/straka/ledger/posting/application/PostingService.java))
-retries it up to 5 times with capped backoff, and the retry sees the new
+allows up to 5 attempts with capped backoff, and the retry sees the new
 balance and gets a 409.
 
 **Idempotency by unique key plus fingerprint.** Each posting carries the
@@ -69,9 +75,9 @@ reversing a reversal, is refused.
 
 ## 3. Reading order
 
-1. `src/main/resources/db/migration/V1__journal_schema.sql` — the whole
-   contract in one file: tables, views, the deferred check, grants,
-   immutability triggers. Read it top to bottom once.
+1. Read the [migrations](../src/main/resources/db/migration/) in order.
+   V1 defines tables, views, the deferred check, grants and immutability
+   triggers. V2 widens the balance view and restores its read grant.
 2. `account/domain/` — `AccountType`, `EntrySide`, `OverdraftPolicy`,
    `CurrencyCode`: small value types.
 3. `posting/domain/PostingDraft.java`, `PostingFingerprint.java`,
@@ -100,7 +106,7 @@ A server: `LEDGER_PG_ADMIN_URL=postgres://postgres@localhost:55432/postgres ./sc
    `PostingDraft`. Predict which suites fail: unit, integration, or both.
    <details><summary>Answer</summary>Only the unit suite: two
    `PostingDraftTest` cases fail (`unbalancedDraftIsRejected`,
-   `totalsBeyondLongRangeStillJudgeExactly`). All 75 integration tests
+   `totalsBeyondLongRangeStillJudgeExactly`). The integration tests
    still pass, including the API ones, because the deferred trigger rejects
    the unbalanced commit on its own and the service turns that into the
    same client error. That is the point of checking twice.</details>
@@ -108,20 +114,23 @@ A server: `LEDGER_PG_ADMIN_URL=postgres://postgres@localhost:55432/postgres ./sc
 2. **Weaken the isolation level.** In `PostingService`, change
    `ISOLATION_SERIALIZABLE` to `ISOLATION_REPEATABLE_READ` and run the
    integration suite. Predict which test fails and what it reports.
-   <details><summary>Answer</summary>Exactly one of 75 fails:
-   `ConcurrencyTest.overdraftRaceCommitsOneAndRejectsOne`, with
+   <details><summary>Answer</summary>Look for
+   `ConcurrencyTest.overdraftRaceCommitsOneAndRejectsOne` to fail with
    `expected: <[201, 409]> but was: <[201]>`. Both racing withdrawals
    commit (the set of statuses collapses to one value), because each
    transaction's overdraft check, including the deferred trigger, reads its
    own stale snapshot. Write skew is not prevented by REPEATABLE READ in
    Postgres.</details>
 
-3. **Replay versus conflict.** With the server running, create two `USD`
-   accounts, then POST the same posting twice with `Idempotency-Key: k1`,
-   then a third time with a different amount. Predict the three status codes.
-   <details><summary>Answer</summary>`201`, `200` with the same
-   `postingId`, then `409`. Row counts in `ledger_posting` and
-   `ledger_entry` do not change on the replay.</details>
+3. **When does a key get used?** Prepare a balanced posting for two `USD`
+   accounts. Replace one entry with `null` and submit with `Idempotency-Key: k1`.
+   Restore the entry, submit twice, then change both amounts. Keep the key
+   and `effectiveAt` fixed. Predict the four status codes.
+   <details><summary>Answer</summary>The malformed request gets `400` and
+   writes no rows. The corrected posting gets `201`, its replay gets `200`
+   with the same `postingId`, and the changed amount gets `409`. Only the
+   first successful commit reserves the key. Keeping the timestamp fixed
+   ensures the last request tests the amount alone.</details>
 
 4. **Try to edit history.** Connect as the app role
    (`psql postgres://ledger_app@localhost:55432/ledger`) and run
