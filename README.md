@@ -5,6 +5,10 @@ entries; a _posting_ is the atomic set of entries that moves value. Balances are
 entries — no balance column exists. Nothing is ever updated in place or deleted; corrections are
 exact reversal postings.
 
+https://github.com/user-attachments/assets/d0a3755a-d9ad-4218-840a-ee700083ed86
+
+_Real API calls and database rows at normal speed: a payment, the same payment sent again, and an overspend that is refused. The diagram and captions were added in editing._
+
 ```mermaid
 flowchart LR
   C[client] -->|POST /v1/postings<br/>Idempotency-Key| API[PostingController]
