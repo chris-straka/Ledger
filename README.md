@@ -7,7 +7,7 @@ exact reversal postings.
 
 https://github.com/user-attachments/assets/d0a3755a-d9ad-4218-840a-ee700083ed86
 
-_Real API calls and database rows at normal speed: a payment, the same payment sent again, and an overspend that is refused. The diagram and captions were added in editing._
+_Real API calls and database rows at normal speed: a payment, the same payment sent again, and an overspend that is refused. The diagram and captions were added in editing, and the diagram runs slower than the calls._
 
 ```mermaid
 flowchart LR
